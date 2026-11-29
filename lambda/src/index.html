@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-Tenant Scheduler</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #1b1f24; }
+  h1 { font-size: 1.4rem; }
+  label { display: block; margin-top: .8rem; font-weight: 600; font-size: .9rem; }
+  input, textarea { width: 100%; padding: .5rem; box-sizing: border-box; font: inherit; }
+  button { margin-top: 1rem; padding: .6rem 1.2rem; font: inherit; cursor: pointer; }
+  .row { display: flex; gap: 1rem; } .row > div { flex: 1; }
+  #out { margin-top: 1.5rem; padding: 1rem; border-radius: 6px; background: #f3f5f7; white-space: pre-wrap; display: none; }
+  .ok { border-left: 4px solid #1a7f37; } .bad { border-left: 4px solid #cf222e; } .warn { border-left: 4px solid #bf8700; }
+  .note { font-size: .8rem; color: #57606a; }
+  table { border-collapse: collapse; margin-top: .5rem; } td, th { padding: .2rem .6rem; border-bottom: 1px solid #d0d7de; text-align: left; }
+</style>
+</head>
+<body>
+<h1>Book a meeting</h1>
+<p class="note">Demo only: the tenant id stands in for real authentication. Try <code>sunrise</code> or <code>brightpath</code>.</p>
+<form id="f">
+  <label>Tenant id <input name="tenant_id" list="tenants" autocomplete="off" placeholder="sunrise"></label>
+  <datalist id="tenants"><option value="sunrise"><option value="brightpath"></datalist>
+  <label>Attendee emails (comma separated) <input name="attendees" placeholder="a@example.com, b@example.com"></label>
+  <div class="row">
+    <div><label>Duration (minutes) <input name="duration_minutes" type="number" value="30" min="15" step="15"></label></div>
+    <div><label>Preferred date <input name="date" type="date"></label></div>
+  </div>
+  <label>Your email (for confirmation) <input name="email" type="email"></label>
+  <label>Notes (optional) <textarea name="notes" rows="2" placeholder="e.g. mornings preferred"></textarea></label>
+  <button type="submit">Find and book a slot</button>
+</form>
+<div id="out"></div>
+<script>
+const f = document.getElementById('f'), out = document.getElementById('out');
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+f.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(f));
+  d.duration_minutes = Number(d.duration_minutes);
+  out.style.display = 'block'; out.className = ''; out.textContent = 'Working...';
+  try {
+    const r = await fetch('/book', { method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(d) });
+    const j = await r.json();
+    if (!r.ok) { out.className = 'bad'; out.textContent = 'Rejected (' + r.status + '): ' + (j.error || 'error'); return; }
+    let h = '';
+    if (j.status === 'booked') {
+      out.className = 'ok';
+      h = '<b>Booked</b> for ' + esc(j.tenant_id) + '<br>' + esc(j.booking.start) + ' (' + j.booking.duration_minutes + ' min)<br>' +
+          'Attendees: ' + esc(j.booking.attendees.join(', ')) + '<br>Reference: ' + esc(j.booking.booking_id) +
+          '<br>Email: ' + esc(j.email || 'n/a');
+    } else if (j.status === 'alternatives') {
+      out.className = 'warn';
+      h = '<b>No booking made. Available alternatives:</b><table><tr><th>Date</th><th>Start</th></tr>' +
+          j.alternatives.map(s => '<tr><td>' + esc(s.date) + '</td><td>' + esc(s.start) + '</td></tr>').join('') + '</table>';
+    } else {
+      out.className = j.status === 'escalated' ? 'warn' : 'bad';
+      h = '<b>' + esc(j.status) + '</b>';
+    }
+    out.innerHTML = h + '<p>' + esc(j.message || '') + '</p>';
+  } catch (err) { out.className = 'bad'; out.textContent = 'Network error: ' + err; }
+});
+</script>
+</body>
+</html>

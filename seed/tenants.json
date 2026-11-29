@@ -1,0 +1,34 @@
+{
+  "tenants": [
+    {
+      "tenant_id": "sunrise",
+      "name": "Sunrise Dental Clinic",
+      "rules": {
+        "work_start": "09:00",
+        "work_end": "17:00",
+        "buffer_minutes": 15,
+        "max_per_day": 5,
+        "allowed_durations": [30, 60],
+        "weekdays_only": true,
+        "blackout_dates": ["2026-12-25"]
+      }
+    },
+    {
+      "tenant_id": "brightpath",
+      "name": "BrightPath Law Firm",
+      "rules": {
+        "work_start": "10:00",
+        "work_end": "18:00",
+        "buffer_minutes": 0,
+        "max_per_day": 3,
+        "allowed_durations": [30, 60, 90],
+        "weekdays_only": true,
+        "blackout_dates": ["2026-12-24", "2026-12-25"]
+      }
+    }
+  ],
+  "preferences": [
+    {"tenant_id": "sunrise", "pref_id": "seed1", "text": "Patients prefer morning appointments before noon"},
+    {"tenant_id": "brightpath", "pref_id": "seed1", "text": "Confidential client consultations are scheduled in the afternoon"}
+  ]
+}

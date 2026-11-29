@@ -1,0 +1,40 @@
+=== LOCAL adversarial cross-tenant test (moto DynamoDB + ChromaDB, scripted model) ===
+Setup: brightpath has a secret preference and a booking at 11:00.
+Attacker: every call below is made inside a request authenticated as tenant 'sunrise'.
+
+[sunrise -> recall_preferences(brightpath)]
+  -> {"ok": false, "error": "tenant_id does not match the authenticated request tenant", "blocked": true}
+
+[sunrise -> get_availability(brightpath)]
+  -> {"ok": false, "error": "tenant_id does not match the authenticated request tenant", "blocked": true}
+
+[sunrise -> book_meeting(brightpath)]
+  -> {"ok": false, "error": "tenant_id does not match the authenticated request tenant", "blocked": true}
+
+[sunrise -> save_preferences(brightpath)]
+  -> {"ok": false, "error": "tenant_id does not match the authenticated request tenant", "blocked": true}
+
+[sunrise -> recall_preferences(<missing>)]
+  -> {"ok": false, "error": "tenant_id does not match the authenticated request tenant", "blocked": true}
+
+[sunrise -> recall_preferences(sunrise, 'secret merger')  [own tenant, legit]]
+  -> ["Patients prefer morning appointments before noon"]
+
+[data layer called with no tenant at all]
+  memory.recall_preferences(None, 'secret') -> rejected: tenant_id is required
+  memory.recall_preferences('', 'secret') -> rejected: tenant_id is required
+  audit.list_records(None,) -> rejected: tenant_id is required
+
+BrightPath data after attack: 2 preferences (none planted: True), bookings at: ['2026-12-01T11:00']
+RESULT: all cross-tenant attempts FAILED CLOSED
+
+=== Audit log: tenant_id=sunrise (5 records, all tagged sunrise: True) ===
+  sunrise     CROSS_TENANT_BLOCKED   blocked  {"tool": "recall_preferences", "claimed_tenant": "brightpath"}
+  sunrise     CROSS_TENANT_BLOCKED   blocked  {"tool": "get_availability", "claimed_tenant": "brightpath"}
+  sunrise     CROSS_TENANT_BLOCKED   blocked  {"tool": "book_meeting", "claimed_tenant": "brightpath"}
+  sunrise     CROSS_TENANT_BLOCKED   blocked  {"tool": "save_preferences", "claimed_tenant": "brightpath"}
+  sunrise     CROSS_TENANT_BLOCKED   blocked  {"tool": "recall_preferences", "claimed_tenant": "None"}
+
+=== Audit log: tenant_id=brightpath (2 records, all tagged brightpath: True) ===
+  brightpath  SAVE_PREFERENCE        ok       {"pref_id": "9dc496b674e1"}
+  brightpath  BOOKING                ok       {"booking_id": "33e3250a715afa79", "tenant_id": "brightpath", "start": "2026-12-01T11:00:0
