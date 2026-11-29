@@ -73,7 +73,7 @@ Double-booking is also prevented at the database level. A booking and one `LOCK#
 | Pattern | Implementation | Test |
 |---|---|---|
 | Max iterations | `MAX_ITERATIONS=6`. When reached, the result is `status: escalated` and an `ESCALATED` audit record | `test_max_iterations_caps_loop_and_escalates` |
-| Error recovery | Tool exceptions are returned to the model as `toolResult` with `status: error`. A Bedrock outage returns `failed` instead of crashing. Transient DynamoDB errors are retried with backoff. Bookings are idempotent because the booking id is a hash of tenant+slot+duration+attendees, so retrying never creates duplicates | `test_tool_failure_returns_as_tool_result_and_agent_recovers`, `test_booking_retried_safely_on_transient_error`, `test_duplicate_booking_request_is_idempotent`, `test_model_outage_returns_failed_not_crash` |
+| Error recovery | Tool exceptions are returned to the model as `toolResult` with `status: error`. Bedrock throttling is retried with backoff within a 24 s budget. A Bedrock outage returns `failed` instead of crashing, unless a booking was already committed, in which case the response is still `booked`. Transient DynamoDB errors are retried with backoff. Bookings are idempotent because the booking id is a hash of tenant+slot+duration+attendees, so retrying never creates duplicates | `test_tool_failure_returns_as_tool_result_and_agent_recovers`, `test_booking_retried_safely_on_transient_error`, `test_duplicate_booking_request_is_idempotent`, `test_model_outage_returns_failed_not_crash`, `test_model_throttling_is_retried_with_backoff`, `test_committed_booking_reported_even_if_final_model_turn_fails` |
 | Guardrails | Tenant validation, the dispatcher check, and the fail-closed data layer | `tests/test_isolation.py` |
 | Audit log | `REQUEST_ACCEPTED/REJECTED`, `RECALL`, `SAVE_PREFERENCE`, `BOOKING`, `BOOKING_REJECTED`, `CROSS_TENANT_BLOCKED`, `TOOL_ERROR`, `MODEL_ERROR`, `ESCALATED`, `EMAIL_*`, each with `tenant_id` | `test_end_to_end_booking_and_audit` |
 
@@ -105,17 +105,24 @@ The output `MultiTenantScheduler.ApiUrl` is the app. Open it in a browser for th
 ## Demo and tests
 
 ```bash
-scripts/run_tests.sh                     # 32 tests, in the same image Lambda runs
+scripts/run_tests.sh                     # 34 tests, in the same image Lambda runs
 scripts/run_adversarial_local.sh         # cross-tenant attack transcript -> evidence/adversarial-local.txt
 scripts/demo.sh <ApiUrl> you@example.com # live: booking, missing/unknown tenant, injection, rules, audit
 ```
 
-If the Docker CLI points at a stopped Docker Desktop context, prefix commands with `DOCKER_CONTEXT=default`.
+If the Docker CLI points at a stopped Docker Desktop context, prefix commands with `DOCKER_CONTEXT=default`. If `cdk deploy` fails at `docker login` with a credential-helper error (`pass not initialized`), deploy with a throwaway Docker config:
+
+```bash
+mkdir -p /tmp/mt-dockercfg && echo '{}' > /tmp/mt-dockercfg/config.json
+DOCKER_CONFIG=/tmp/mt-dockercfg DOCKER_HOST=unix:///var/run/docker.sock npx cdk deploy --profile <profile> -c sesSender=you@example.com
+```
+
+`-c sesSender=` reuses an already-verified SES identity. Add `-c createSesIdentity=true` only if the stack should create (and on destroy, delete) the identity.
 
 Manual check in the browser: book for `sunrise`, then try tenant `brightpath` at the same time (separate calendar, so it succeeds). Leave the tenant blank and the request is rejected. Then call `GET /audit?tenant_id=sunrise`.
 
 ## Evidence
 
-- `evidence/test-output.txt`: 32/32 tests passing
-- `evidence/adversarial-local.txt`: cross-tenant attempts failing closed, plus tenant-scoped audit logs (local: moto + ChromaDB + scripted model)
-- `evidence/live-demo.txt`: output of `scripts/demo.sh` against the deployed API
+- `evidence/test-output.txt`: 34/34 tests passing
+- `evidence/adversarial-local.txt`: a scripted "compromised model" calls every tool with another tenant's id. All calls are blocked by the dispatcher (`CROSS_TENANT_BLOCKED`), and the victim's data is unchanged. Includes both tenants' audit logs.
+- `evidence/live-demo.txt`: `scripts/demo.sh` against the deployed API. It shows bookings for both tenants with SES emails sent, missing tenant → 400, unknown tenant → 403, a weekend request → alternatives, and tenant-scoped audit logs. In the live prompt-injection request, Claude ignored the injected instruction and booked only for `sunrise`. The dispatcher block (the layer that holds even if the model obeys the injection) is shown in the local adversarial run, because a well-behaved live model never sends the cross-tenant call.

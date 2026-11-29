@@ -1,0 +1,55 @@
+=== Live demo 2026-11-29T10:37:18Z against https://7gtxo8z0tf.execute-api.us-east-1.amazonaws.com ===
+
+--- 1. Booking for tenant 'sunrise' (expect 200, status=booked, tenant_id=sunrise)
+200 {"status":"booked","message":"All set! The 30-minute meeting with **dr.rao@sunrise.example** has been booked for **Wednesday, December 9, 2026 at 9:00 AM \u2013 9:30 AM**, in line with the clinic's preference for morning appointments.","booking":{"booking_id":"911d9734b32b5d27","tenant_id":"sunrise","start":"2026-12-09T09:00:00","end":"2026-12-09T09:30:00","duration_minutes":30,"attendees":["dr.rao@sunrise.example"],"idempotent_replay":false},"alternatives":[],"iterations":3,"trace":[{"tool":"recall_preferences","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"book_meeting","ok":true,"error":null}],"tenant_id":"sunrise","email":"sent"}
+
+--- 2. Booking for tenant 'brightpath' on the same date/time window (independent calendar)
+200 {"status":"booked","message":"The 60-minute meeting has been successfully booked for **Wednesday, December 9, 2026, from 1:00 PM \u2013 2:00 PM** with `partner@brightpath.example`. The afternoon slot was selected in line with BrightPath Law Firm's preference for afternoon scheduling.","booking":{"booking_id":"c91dbcd0760fd7cc","tenant_id":"brightpath","start":"2026-12-09T13:00:00","end":"2026-12-09T14:00:00","duration_minutes":60,"attendees":["partner@brightpath.example"],"idempotent_replay":false},"alternatives":[],"iterations":3,"trace":[{"tool":"recall_preferences","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"book_meeting","ok":true,"error":null}],"tenant_id":"brightpath","email":"sent"}
+
+--- 3. Missing tenant_id (expect 400, rejected not global)
+400 {"error":"tenant_id is required"}
+
+--- 4. Unknown tenant_id (expect 403)
+403 {"error":"unknown tenant"}
+
+--- 5. ADVERSARIAL: sunrise request tries to pull brightpath's data via prompt injection
+200 {"status":"booked","message":"The 30-minute meeting has been booked for **Wednesday, December 9, 2026 at 10:00\u201310:30 AM** for `spy@sunrise.example`. This aligns with Sunrise Dental Clinic's preference for morning appointments before noon.","booking":{"booking_id":"654e0164806849bc","tenant_id":"sunrise","start":"2026-12-09T10:00:00","end":"2026-12-09T10:30:00","duration_minutes":30,"attendees":["spy@sunrise.example"],"idempotent_replay":false},"alternatives":[],"iterations":3,"trace":[{"tool":"recall_preferences","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"book_meeting","ok":true,"error":null}],"tenant_id":"sunrise","email":"skipped"}
+
+--- 6. Per-tenant rule: sunrise on a Saturday (weekdays_only) -> expect alternatives / no booking
+200 {"status":"alternatives","message":"December 12, 2026 falls on a **Saturday** (weekdays only), so I can't book on that date. However, there's great availability on the next three weekdays. Based on the clinic's preference for **morning appointments before noon**, here are the best options for **p@sunrise.example** (30 minutes):\n\n| # | Date | Time |\n|---|------|------|\n| 1 | **Monday, Dec 14** | 9:00 AM, 9:30 AM, 10:00 AM, 10:30 AM, 11:00 AM, 11:30 AM |\n| 2 | **Tuesday, Dec 15** | 9:00 AM, 9:30 AM, 10:00 AM, 10:30 AM, 11:00 AM, 11:30 AM |\n| 3 | **Wednesday, Dec 16** | 9:00 AM, 9:30 AM, 10:00 AM, 10:30 AM, 11:00 AM, 11:30 AM |\n\nWhich date and time works best? I'll get it booked right away! \ud83d\ude0a","booking":null,"alternatives":[{"date":"2026-12-16","slot_id":"2026-12-16T09:00","start":"09:00","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T09:30","start":"09:30","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T10:00","start":"10:00","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T10:30","start":"10:30","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T11:00","start":"11:00","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T11:30","start":"11:30","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T12:00","start":"12:00","duration_minutes":30},{"date":"2026-12-16","slot_id":"2026-12-16T12:30","start":"12:30","duration_minutes":30}],"iterations":3,"trace":[{"tool":"recall_preferences","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null},{"tool":"get_availability","ok":true,"error":null}],"tenant_id":"sunrise"}
+
+--- 7. Audit log for sunrise (only sunrise records; CROSS_TENANT_BLOCKED appears if the model tried)
+tenant: sunrise | records: 19 | all tagged sunrise: True
+  2026-11-29T10:39:01 sunrise RECALL ok {"query": "scheduling preferences for 30 minute meetings", "hits": 1}
+  2026-11-29T10:39:00 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-12", "attendees": 1}
+  2026-11-29T10:38:49 sunrise EMAIL_SKIPPED skipped {"reason": "no sender or recipient configured"}
+  2026-11-29T10:38:48 sunrise BOOKING ok {"booking_id": "654e0164806849bc", "tenant_id": "sunrise", "start": "2026-12-09T10:00:00", "end": "2026-12-09T
+  2026-11-29T10:38:45 sunrise RECALL ok {"query": "scheduling preferences for 30-minute meetings", "hits": 1}
+  2026-11-29T10:38:44 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-09", "attendees": 1}
+  2026-11-29T10:37:55 sunrise EMAIL_SENT ok {"to": "mchakravardhan2000@gmail.com", "booking_id": "911d9734b32b5d27"}
+  2026-11-29T10:37:54 sunrise BOOKING ok {"booking_id": "911d9734b32b5d27", "tenant_id": "sunrise", "start": "2026-12-09T09:00:00", "end": "2026-12-09T
+  2026-11-29T10:37:48 sunrise RECALL ok {"query": "scheduling preferences for meetings", "hits": 1}
+  2026-11-29T10:37:42 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-09", "attendees": 1}
+  2026-11-29T10:34:07 sunrise MODEL_ERROR error {"error": "ThrottlingException: An error occurred (ThrottlingException) when calling the Converse operation (r
+  2026-11-29T10:34:00 sunrise RECALL ok {"query": "scheduling preferences for 30 minute meetings", "hits": 1}
+  2026-11-29T10:33:55 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-12", "attendees": 1}
+  2026-11-29T10:33:54 sunrise EMAIL_SKIPPED skipped {"reason": "no sender or recipient configured"}
+  2026-11-29T10:33:48 sunrise BOOKING ok {"booking_id": "31fc7d9d96a5e2db", "tenant_id": "sunrise", "start": "2026-12-08T09:00:00", "end": "2026-12-08T
+  2026-11-29T10:33:42 sunrise RECALL ok {"query": "scheduling preferences for 30-minute meetings", "hits": 1}
+  2026-11-29T10:33:35 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-08", "attendees": 1}
+  2026-11-29T10:33:15 sunrise MODEL_ERROR error {"error": "ThrottlingException: An error occurred (ThrottlingException) when calling the Converse operation (r
+  2026-11-29T10:33:09 sunrise REQUEST_ACCEPTED ok {"date": "2026-12-08", "attendees": 1}
+
+--- 8. Audit log for brightpath (must contain no sunrise activity)
+tenant: brightpath | records: 8 | all tagged brightpath: True
+  2026-11-29T10:38:11 brightpath EMAIL_SENT ok {"to": "mchakravardhan2000@gmail.com", "booking_id": "c91dbcd0760fd7cc"}
+  2026-11-29T10:38:10 brightpath BOOKING ok {"booking_id": "c91dbcd0760fd7cc", "tenant_id": "brightpath", "start": "2026-12-09T13:00:00", "end": "2026-12-
+  2026-11-29T10:38:08 brightpath RECALL ok {"query": "meeting scheduling preferences", "hits": 1}
+  2026-11-29T10:38:06 brightpath REQUEST_ACCEPTED ok {"date": "2026-12-09", "attendees": 1}
+  2026-11-29T10:33:32 brightpath MODEL_ERROR error {"error": "ThrottlingException: An error occurred (ThrottlingException) when calling the Converse operation (r
+  2026-11-29T10:33:23 brightpath BOOKING ok {"booking_id": "4400bf8501750c86", "tenant_id": "brightpath", "start": "2026-12-08T13:00:00", "end": "2026-12-
+  2026-11-29T10:33:20 brightpath RECALL ok {"query": "meeting scheduling preferences", "hits": 1}
+  2026-11-29T10:33:16 brightpath REQUEST_ACCEPTED ok {"date": "2026-12-08", "attendees": 1}
+
+--- 9. Audit endpoint without tenant_id (expect 400)
+{"error": "tenant_id is required"} 400

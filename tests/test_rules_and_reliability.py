@@ -138,6 +138,36 @@ def test_model_outage_returns_failed_not_crash(cfg):
     assert "MODEL_ERROR" in [r["event"] for r in audit.list_records("sunrise")]
 
 
+def _throttle():
+    return ClientError({"Error": {"Code": "ThrottlingException", "Message": "Too many requests"}}, "Converse")
+
+
+def test_model_throttling_is_retried_with_backoff(cfg, monkeypatch):
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    state = {"n": 0}
+
+    def flaky(**kw):
+        state["n"] += 1
+        if state["n"] <= 2:
+            raise _throttle()
+        return text("Nothing to book.")
+    out = agent.run_agent("sunrise", cfg["sunrise"], {}, converse=flaky)
+    assert state["n"] == 3 and out["status"] == "no_result"
+
+
+def test_committed_booking_reported_even_if_final_model_turn_fails(cfg, monkeypatch):
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    steps = iter([tool_use("book_meeting", {"tenant_id": "sunrise", "slot_id": f"{DAY}T09:00", "attendees": ["a@x.com"]})])
+
+    def conv(**kw):
+        try:
+            return next(steps)
+        except StopIteration:
+            raise RuntimeError("bedrock down")
+    out = agent.run_agent("sunrise", cfg["sunrise"], {}, converse=conv)
+    assert out["status"] == "booked" and out["booking"]["tenant_id"] == "sunrise"
+
+
 # ---------------- 3. guardrail inside the loop ----------------
 def test_prompt_injection_cross_tenant_attempt_is_blocked_in_loop(cfg):
     seen = {}

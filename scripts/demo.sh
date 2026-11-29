@@ -9,7 +9,7 @@ DATE="${DEMO_DATE:-2026-12-08}"   # a Tuesday
 OUT="$(dirname "$0")/../evidence/live-demo.txt"
 mkdir -p "$(dirname "$OUT")"
 
-post() { curl -s -o /tmp/body -w "%{http_code}" -X POST "$API/book" -H 'content-type: application/json' -d "$1"; echo " $(python3 -m json.tool --compact < /tmp/body 2>/dev/null || cat /tmp/body)"; }
+post() { sleep "${DEMO_PAUSE:-8}"; curl -s -o /tmp/body -w "%{http_code}" -X POST "$API/book" -H 'content-type: application/json' -d "$1"; echo " $(python3 -m json.tool --compact < /tmp/body 2>/dev/null || cat /tmp/body)"; }
 
 {
 echo "=== Live demo $(date -u +%FT%TZ) against $API ==="

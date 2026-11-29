@@ -1,8 +1,10 @@
 """Scheduling agent: Bedrock converse() tool-use loop with a hard iteration cap."""
 import json
+import time
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 import audit
 import config
@@ -15,7 +17,7 @@ def _bedrock():
     if "c" not in _client:
         _client["c"] = boto3.client(
             "bedrock-runtime", region_name=config.REGION,
-            config=Config(retries={"max_attempts": 3, "mode": "adaptive"}, read_timeout=20, connect_timeout=5))
+            config=Config(retries={"max_attempts": 2, "mode": "standard"}, read_timeout=20, connect_timeout=5))
     return _client["c"]
 
 
@@ -41,19 +43,39 @@ def system_prompt(tenant_id, tenant_cfg):
     )
 
 
-def run_agent(tenant_id, tenant_cfg, request, requested_by=None, converse=None):
+def _converse_with_backoff(converse, deadline, **kwargs):
+    """Retry Bedrock throttling with exponential backoff, but never past the request deadline."""
+    delay = 1.0
+    while True:
+        try:
+            return converse(**kwargs)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code not in ("ThrottlingException", "ServiceUnavailableException") \
+                    or time.monotonic() + delay > deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 4.0)
+
+
+def run_agent(tenant_id, tenant_cfg, request, requested_by=None, converse=None, budget_seconds=24.0):
     """Run the loop. tenant_id must already be validated by the handler."""
     converse = converse or default_converse
+    deadline = time.monotonic() + budget_seconds
     messages = [{"role": "user", "content": [{"text": "Scheduling request (JSON):\n" + json.dumps(request)}]}]
     booking, slots, trace, final_text = None, [], [], ""
 
     for iteration in range(1, config.MAX_ITERATIONS + 1):
         try:
-            resp = converse(modelId=config.MODEL_ID, system=[{"text": system_prompt(tenant_id, tenant_cfg)}],
-                            messages=messages, toolConfig=tools.TOOL_CONFIG,
-                            inferenceConfig={"maxTokens": 1024, "temperature": 0})
+            resp = _converse_with_backoff(
+                converse, deadline, modelId=config.MODEL_ID, system=[{"text": system_prompt(tenant_id, tenant_cfg)}],
+                messages=messages, toolConfig=tools.TOOL_CONFIG,
+                inferenceConfig={"maxTokens": 1024, "temperature": 0})
         except Exception as exc:
-            audit.log(tenant_id, "MODEL_ERROR", "error", {"error": f"{type(exc).__name__}: {exc}"})
+            audit.log(tenant_id, "MODEL_ERROR", "error", {"error": f"{type(exc).__name__}: {exc}"[:500]})
+            if booking:  # the booking is committed; report it even though the final model turn failed
+                return {"status": "booked", "booking": booking, "alternatives": [], "iterations": iteration,
+                        "trace": trace, "message": f"Booked {booking['start']} ({booking['duration_minutes']} min)."}
             return {"status": "failed", "message": "The scheduling assistant is temporarily unavailable.",
                     "iterations": iteration, "trace": trace}
         msg = resp["output"]["message"]

@@ -91,7 +91,11 @@ export class SchedulerStack extends cdk.Stack {
     }));
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ["ses:SendEmail"], resources: ["*"] }));
 
-    if (sesSender) new ses.EmailIdentity(this, "Sender", { identity: ses.Identity.email(sesSender) });
+    // Only create the SES identity when asked; reusing an already-verified identity must not let
+    // `cdk destroy` delete it from a shared account.
+    if (sesSender && this.node.tryGetContext("createSesIdentity") === "true") {
+      new ses.EmailIdentity(this, "Sender", { identity: ses.Identity.email(sesSender) });
+    }
 
     const api = new apigw.HttpApi(this, "Api", { apiName: "multi-tenant-scheduler" });
     const integration = new HttpLambdaIntegration("Lambda", fn);
