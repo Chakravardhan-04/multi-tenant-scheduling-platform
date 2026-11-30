@@ -71,6 +71,9 @@ def dispatch(ctx_tenant_id, tenant_cfg, name, args, requested_by=None):
         audit.log(ctx_tenant_id, "BOOKING_REJECTED" if name == "book_meeting" else "TOOL_REJECTED", "rejected",
                   {"tool": name, "reason": str(exc)})
         return {"ok": False, "error": str(exc)}
+    except memory.PreferenceLimitError as exc:
+        audit.log(ctx_tenant_id, "TOOL_REJECTED", "rejected", {"tool": name, "reason": str(exc)})
+        return {"ok": False, "error": str(exc)}
     except TenantError as exc:
         return {"ok": False, "error": str(exc)}
     except Exception as exc:

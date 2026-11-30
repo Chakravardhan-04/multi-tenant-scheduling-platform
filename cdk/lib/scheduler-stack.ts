@@ -8,6 +8,8 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as ses from "aws-cdk-lib/aws-ses";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
+import * as cw from "aws-cdk-lib/aws-cloudwatch";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as cr from "aws-cdk-lib/custom-resources";
 import * as apigw from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
@@ -34,17 +36,18 @@ export class SchedulerStack extends cdk.Stack {
     // Optional: pass `-c sesSender=you@example.com` to create + use an SES identity for confirmations.
     const sesSender: string = this.node.tryGetContext("sesSender") ?? "";
 
-    const mkTable = (name: string, sk?: string) =>
+    const mkTable = (name: string, sk?: string, ttl?: string) =>
       new dynamodb.Table(this, name, {
         partitionKey: { name: "tenant_id", type: dynamodb.AttributeType.STRING },
         sortKey: sk ? { name: sk, type: dynamodb.AttributeType.STRING } : undefined,
         billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        timeToLiveAttribute: ttl,
         removalPolicy: cdk.RemovalPolicy.DESTROY, // demo stack: easy clean-up
       });
     const tenants = mkTable("Tenants");
     const calendar = mkTable("Calendar", "sk");
     const prefs = mkTable("Preferences", "pref_id");
-    const audit = mkTable("Audit", "sk");
+    const audit = mkTable("Audit", "sk", "expires_at");
 
     // Seed tenants (+ their conflict rules) and starter preferences from seed/tenants.json.
     const seedPolicy = cr.AwsCustomResourcePolicy.fromSdkCalls({ resources: [tenants.tableArn, prefs.tableArn] });
@@ -72,6 +75,8 @@ export class SchedulerStack extends cdk.Stack {
       environment: {
         MODEL_ID,
         MAX_ITERATIONS: "6",
+        AUDIT_TTL_DAYS: "90",
+        MAX_PREFS_PER_TENANT: "200",
         TENANTS_TABLE: tenants.tableName,
         CALENDAR_TABLE: calendar.tableName,
         PREFS_TABLE: prefs.tableName,
@@ -161,6 +166,28 @@ export class SchedulerStack extends cdk.Stack {
     api.addRoutes({ path: "/", methods: [apigw.HttpMethod.GET], integration });
     api.addRoutes({ path: "/book", methods: [apigw.HttpMethod.POST], integration });
     api.addRoutes({ path: "/audit", methods: [apigw.HttpMethod.GET], integration });
+
+    // Observability: alarms on agent errors, blocked cross-tenant calls and failed workflows.
+    const blocked = new logs.MetricFilter(this, "CrossTenantBlockedFilter", {
+      logGroup: fn.logGroup,
+      metricNamespace: "MultiTenantScheduler",
+      metricName: "CrossTenantBlocked",
+      filterPattern: logs.FilterPattern.anyTerm("CROSS_TENANT_BLOCKED"),
+      metricValue: "1",
+    });
+    const agentErrors = fn.metricErrors({ period: cdk.Duration.minutes(5) });
+    const blockedMetric = blocked.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" });
+    const failedWorkflows = stateMachine.metricFailed({ period: cdk.Duration.minutes(5) });
+    new cw.Alarm(this, "AgentErrorsAlarm", { metric: agentErrors, threshold: 1, evaluationPeriods: 1 });
+    new cw.Alarm(this, "CrossTenantBlockedAlarm", { metric: blockedMetric, threshold: 1, evaluationPeriods: 1,
+      treatMissingData: cw.TreatMissingData.NOT_BREACHING });
+    new cw.Alarm(this, "WorkflowFailedAlarm", { metric: failedWorkflows, threshold: 1, evaluationPeriods: 1 });
+    const dash = new cw.Dashboard(this, "Dashboard", { dashboardName: "multi-tenant-scheduler" });
+    dash.addWidgets(
+      new cw.GraphWidget({ title: "Agent errors / invocations", left: [agentErrors, fn.metricInvocations({ period: cdk.Duration.minutes(5) })] }),
+      new cw.GraphWidget({ title: "Blocked cross-tenant calls", left: [blockedMetric] }),
+      new cw.GraphWidget({ title: "Failed confirmation workflows", left: [failedWorkflows] }),
+    );
 
     new cdk.CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
     new cdk.CfnOutput(this, "WorkflowArn", { value: stateMachine.stateMachineArn });

@@ -90,6 +90,19 @@ Double-booking is also prevented at the database level. A booking and one `LOCK#
 | Guardrails | Tenant validation, the dispatcher check, and the fail-closed data layer | `tests/test_isolation.py` |
 | Audit log | `REQUEST_ACCEPTED/REJECTED`, `RECALL`, `SAVE_PREFERENCE`, `BOOKING`, `BOOKING_REJECTED`, `CROSS_TENANT_BLOCKED`, `TOOL_ERROR`, `MODEL_ERROR`, `ESCALATED`, `WORKFLOW_*`, `EMAIL_*`, each with `tenant_id` | `test_end_to_end_booking_and_audit` |
 
+## Resource bounds and observability
+
+- **Turn cap:** `MAX_ITERATIONS=6`; the Lambda timeout is 28 s.
+- **Audit growth:** every audit row carries an `expires_at` epoch. The `Audit` table has DynamoDB TTL enabled on it, so rows expire after `AUDIT_TTL_DAYS` (default 90). `GET /audit` returns at most 50 rows.
+- **Per-tenant memory bound:** a tenant can store at most `MAX_PREFS_PER_TENANT` preferences (default 200; the limit is returned to the model as a rejected tool result) and loads them into ChromaDB with a paginated, capped query. Each preference is cut to 500 characters.
+- **CloudWatch:** alarms on Agent Lambda errors, any `CROSS_TENANT_BLOCKED` event (log metric filter), and failed `BookingWorkflow` executions. The dashboard `multi-tenant-scheduler` charts the same metrics.
+- **Stress tests** (`tests/test_bounds_and_stress.py`): 6 tenants booking and saving preferences in parallel with no data crossing; 120 randomized tool calls with 30% injected faults and an attacker naming other tenants, where every cross-tenant call is blocked and no foreign data is stored.
+
+## Tenant administration
+
+- Add a tenant: add it to `seed/tenants.json` and run `cdk deploy`. The id must match `^[a-z0-9][a-z0-9_-]{1,31}$`.
+- Delete a tenant: `scripts/delete_tenant.py <tenant_id> [--profile P] [--keep-audit] [--dry-run]`. It deletes the tenant's config, calendar (including `LOCK#` items), preferences and audit rows with `Query` (never `Scan`), and removes it from `seed/tenants.json`.
+
 ## Repository layout
 
 ```
@@ -98,7 +111,7 @@ lambda/Dockerfile     Lambda image (python:3.12 base + chromadb)
 lambda/src/           handler, agent, tools, tenancy, calendar_store, memory, audit, config, workflow, notify, index.html
 seed/tenants.json     demo tenants, rules, starter preferences (seeded by CDK)
 tests/                pytest: isolation + rules + reliability (moto DynamoDB, real ChromaDB, scripted model)
-scripts/              run_tests.sh, run_adversarial_local.sh, demo.sh (live API)
+scripts/              run_tests.sh, run_adversarial_local.sh, demo.sh (live API), delete_tenant.py, deploy.sh, destroy.sh
 evidence/             captured test, adversarial, and live-demo outputs
 ```
 
@@ -118,7 +131,7 @@ The output `MultiTenantScheduler.ApiUrl` is the app. Open it in a browser for th
 ## Demo and tests
 
 ```bash
-scripts/run_tests.sh                     # 39 tests, in the same image Lambda runs
+scripts/run_tests.sh                     # 45 tests, in the same image Lambda runs
 scripts/run_adversarial_local.sh         # cross-tenant attack transcript -> evidence/adversarial-local.txt
 scripts/demo.sh <ApiUrl> you@example.com # live: booking, missing/unknown tenant, injection, rules, audit
 ```
@@ -136,6 +149,6 @@ Manual check in the browser: book for `sunrise`, then try tenant `brightpath` at
 
 ## Evidence
 
-- `evidence/test-output.txt`: 39/39 tests passing (includes the Step Functions workflow tests)
+- `evidence/test-output.txt`: 45/45 tests passing (includes the Step Functions workflow, resource-bound, 6-tenant concurrency and fault-injection tests)
 - `evidence/adversarial-local.txt`: a scripted "compromised model" calls every tool with another tenant's id. All calls are blocked by the dispatcher (`CROSS_TENANT_BLOCKED`), and the victim's data is unchanged. Includes both tenants' audit logs.
 - `evidence/live-demo.txt`: `scripts/demo.sh` against the deployed API. It shows bookings for both tenants with SES emails sent, missing tenant → 400, unknown tenant → 403, a weekend request → alternatives, and tenant-scoped audit logs. In the live prompt-injection request, Claude ignored the injected instruction and booked only for `sunrise`. The dispatcher block (the layer that holds even if the model obeys the injection) is shown in the local adversarial run, because a well-behaved live model never sends the cross-tenant call.

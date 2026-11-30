@@ -1,47 +1,60 @@
+# Run locally in a venv (Python 3.14, moto + real ChromaDB); scripts/run_tests.sh runs the same suite in the Lambda image
 ============================= test session starts ==============================
-platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /var/lang/bin/python
-rootdir: /repo
+platform linux -- Python 3.14.4, pytest-9.2.0, pluggy-1.7.0 -- /tmp/v2/bin/python
+rootdir: /home/chakravardhan-reddy/Desktop/AI-Assignments/Multi-Tenant_Scheduling_Platform
 plugins: anyio-4.16.0
-collecting ... collected 39 items
+collecting ... collected 45 items
 
-tests/test_isolation.py::test_booking_is_scoped_to_correct_tenant PASSED [  2%]
-tests/test_isolation.py::test_other_tenant_calendar_unaffected PASSED    [  5%]
-tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[get_availability-args0] PASSED [  7%]
-tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[book_meeting-args1] PASSED [ 10%]
-tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[recall_preferences-args2] PASSED [ 12%]
-tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[save_preferences-args3] PASSED [ 15%]
-tests/test_isolation.py::test_missing_tenant_arg_in_tool_call_is_rejected PASSED [ 17%]
-tests/test_isolation.py::test_memory_recall_never_returns_other_tenants_records PASSED [ 20%]
-tests/test_isolation.py::test_memory_survives_cold_start_via_dynamodb PASSED [ 23%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[None] PASSED [ 25%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[] PASSED [ 28%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[   ] PASSED [ 30%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[123] PASSED [ 33%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[UPPER] PASSED [ 35%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[a b] PASSED [ 38%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[../x] PASSED [ 41%]
-tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] PASSED [ 43%]
-tests/test_isolation.py::test_unknown_tenant_rejected PASSED             [ 46%]
-tests/test_isolation.py::test_http_request_without_tenant_id_is_rejected_not_global PASSED [ 48%]
-tests/test_isolation.py::test_audit_endpoint_returns_only_requesting_tenants_records PASSED [ 51%]
-tests/test_rules_and_reliability.py::test_double_booking_rejected PASSED [ 53%]
-tests/test_rules_and_reliability.py::test_buffer_rule_differs_per_tenant PASSED [ 56%]
-tests/test_rules_and_reliability.py::test_max_per_day_rule PASSED        [ 58%]
-tests/test_rules_and_reliability.py::test_hours_duration_weekend_blackout PASSED [ 61%]
-tests/test_rules_and_reliability.py::test_availability_reflects_rules PASSED [ 64%]
-tests/test_rules_and_reliability.py::test_max_iterations_caps_loop_and_escalates PASSED [ 66%]
-tests/test_rules_and_reliability.py::test_tool_failure_returns_as_tool_result_and_agent_recovers PASSED [ 69%]
-tests/test_rules_and_reliability.py::test_booking_retried_safely_on_transient_error PASSED [ 71%]
-tests/test_rules_and_reliability.py::test_duplicate_booking_request_is_idempotent PASSED [ 74%]
-tests/test_rules_and_reliability.py::test_model_outage_returns_failed_not_crash PASSED [ 76%]
-tests/test_rules_and_reliability.py::test_model_throttling_is_retried_with_backoff PASSED [ 79%]
-tests/test_rules_and_reliability.py::test_committed_booking_reported_even_if_final_model_turn_fails PASSED [ 82%]
-tests/test_rules_and_reliability.py::test_prompt_injection_cross_tenant_attempt_is_blocked_in_loop PASSED [ 84%]
-tests/test_rules_and_reliability.py::test_end_to_end_booking_and_audit PASSED [ 87%]
-tests/test_workflow.py::test_start_confirmation_queues_and_is_idempotent PASSED [ 89%]
-tests/test_workflow.py::test_start_confirmation_rejects_missing_tenant PASSED [ 92%]
-tests/test_workflow.py::test_falls_back_to_inline_email_when_workflow_cannot_start PASSED [ 94%]
+tests/test_bounds_and_stress.py::test_audit_records_expire PASSED        [  2%]
+tests/test_bounds_and_stress.py::test_preference_count_is_capped_per_tenant PASSED [  4%]
+tests/test_bounds_and_stress.py::test_hydrate_is_bounded_and_paginated PASSED [  6%]
+tests/test_bounds_and_stress.py::test_concurrent_tenants_stay_isolated PASSED [  8%]
+tests/test_bounds_and_stress.py::test_isolation_holds_under_injected_faults PASSED [ 11%]
+tests/test_bounds_and_stress.py::test_delete_tenant_removes_only_that_tenant PASSED [ 13%]
+tests/test_isolation.py::test_booking_is_scoped_to_correct_tenant PASSED [ 15%]
+tests/test_isolation.py::test_other_tenant_calendar_unaffected PASSED    [ 17%]
+tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[get_availability-args0] PASSED [ 20%]
+tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[book_meeting-args1] PASSED [ 22%]
+tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[recall_preferences-args2] PASSED [ 24%]
+tests/test_isolation.py::test_cross_tenant_tool_call_fails_closed[save_preferences-args3] PASSED [ 26%]
+tests/test_isolation.py::test_missing_tenant_arg_in_tool_call_is_rejected PASSED [ 28%]
+tests/test_isolation.py::test_memory_recall_never_returns_other_tenants_records PASSED [ 31%]
+tests/test_isolation.py::test_memory_survives_cold_start_via_dynamodb PASSED [ 33%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[None] PASSED [ 35%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[] PASSED [ 37%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[   ] PASSED [ 40%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[123] PASSED [ 42%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[UPPER] PASSED [ 44%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[a b] PASSED [ 46%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[../x] PASSED [ 48%]
+tests/test_isolation.py::test_data_layer_rejects_missing_or_bad_tenant[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] PASSED [ 51%]
+tests/test_isolation.py::test_unknown_tenant_rejected PASSED             [ 53%]
+tests/test_isolation.py::test_http_request_without_tenant_id_is_rejected_not_global PASSED [ 55%]
+tests/test_isolation.py::test_audit_endpoint_returns_only_requesting_tenants_records PASSED [ 57%]
+tests/test_rules_and_reliability.py::test_double_booking_rejected PASSED [ 60%]
+tests/test_rules_and_reliability.py::test_buffer_rule_differs_per_tenant PASSED [ 62%]
+tests/test_rules_and_reliability.py::test_max_per_day_rule PASSED        [ 64%]
+tests/test_rules_and_reliability.py::test_hours_duration_weekend_blackout PASSED [ 66%]
+tests/test_rules_and_reliability.py::test_availability_reflects_rules PASSED [ 68%]
+tests/test_rules_and_reliability.py::test_max_iterations_caps_loop_and_escalates PASSED [ 71%]
+tests/test_rules_and_reliability.py::test_tool_failure_returns_as_tool_result_and_agent_recovers PASSED [ 73%]
+tests/test_rules_and_reliability.py::test_booking_retried_safely_on_transient_error PASSED [ 75%]
+tests/test_rules_and_reliability.py::test_duplicate_booking_request_is_idempotent PASSED [ 77%]
+tests/test_rules_and_reliability.py::test_model_outage_returns_failed_not_crash PASSED [ 80%]
+tests/test_rules_and_reliability.py::test_model_throttling_is_retried_with_backoff PASSED [ 82%]
+tests/test_rules_and_reliability.py::test_committed_booking_reported_even_if_final_model_turn_fails PASSED [ 84%]
+tests/test_rules_and_reliability.py::test_prompt_injection_cross_tenant_attempt_is_blocked_in_loop PASSED [ 86%]
+tests/test_rules_and_reliability.py::test_end_to_end_booking_and_audit PASSED [ 88%]
+tests/test_workflow.py::test_start_confirmation_queues_and_is_idempotent PASSED [ 91%]
+tests/test_workflow.py::test_start_confirmation_rejects_missing_tenant PASSED [ 93%]
+tests/test_workflow.py::test_falls_back_to_inline_email_when_workflow_cannot_start PASSED [ 95%]
 tests/test_workflow.py::test_notify_rejects_unknown_and_missing_tenant PASSED [ 97%]
 tests/test_workflow.py::test_notify_failure_is_audited_under_the_tenant_only PASSED [100%]
 
-============================== 39 passed in 7.57s ==============================
+=============================== warnings summary ===============================
+../../../../../tmp/v2/lib/python3.14/site-packages/chromadb/telemetry/opentelemetry/__init__.py:128
+  /tmp/v2/lib/python3.14/site-packages/chromadb/telemetry/opentelemetry/__init__.py:128: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+    if asyncio.iscoroutinefunction(f):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 45 passed, 1 warning in 7.20s =========================

@@ -11,6 +11,7 @@ Isolation rules enforced here:
 """
 import hashlib
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -22,6 +23,11 @@ from tenancy import require_tenant_id
 
 DIM = 256
 _state = {}
+_init_lock = threading.Lock()
+
+
+class PreferenceLimitError(ValueError):
+    """The tenant already stores the maximum number of preferences."""
 
 
 def _embed(text):
@@ -41,7 +47,9 @@ def reset():
 
 
 def _collection():
-    if "col" not in _state:
+    with _init_lock:
+        if "col" in _state:
+            return _state["col"]
         client = chromadb.EphemeralClient()
         try:
             client.delete_collection("preferences")
@@ -50,17 +58,24 @@ def _collection():
         _state["col"] = client.create_collection("preferences", embedding_function=None,
                                                  metadata={"hnsw:space": "cosine"})
         _state["loaded"] = set()
-    return _state["col"]
+        return _state["col"]
 
 
 def _hydrate(tenant_id):
     col = _collection()
     if tenant_id in _state["loaded"]:
         return
-    resp = config.table(config.PREFS_TABLE).query(KeyConditionExpression=Key("tenant_id").eq(tenant_id))
-    for item in resp["Items"]:
-        col.upsert(ids=[f"{tenant_id}:{item['pref_id']}"], documents=[item["text"]],
-                   embeddings=[_embed(item["text"])], metadatas=[{"tenant_id": tenant_id}])
+    kwargs = {"KeyConditionExpression": Key("tenant_id").eq(tenant_id)}
+    loaded = 0
+    while loaded < config.MAX_PREFS_PER_TENANT:  # paginated and bounded per tenant
+        resp = config.table(config.PREFS_TABLE).query(**kwargs)
+        for item in resp["Items"][: config.MAX_PREFS_PER_TENANT - loaded]:
+            col.upsert(ids=[f"{tenant_id}:{item['pref_id']}"], documents=[item["text"]],
+                       embeddings=[_embed(item["text"])], metadatas=[{"tenant_id": tenant_id}])
+            loaded += 1
+        if "LastEvaluatedKey" not in resp:
+            break
+        kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
     _state["loaded"].add(tenant_id)
 
 
@@ -70,6 +85,10 @@ def save_preference(tenant_id, text):
         raise ValueError("text is required")
     text = text.strip()[:500]
     _hydrate(tenant_id)
+    stored = config.table(config.PREFS_TABLE).query(
+        KeyConditionExpression=Key("tenant_id").eq(tenant_id), Select="COUNT")["Count"]
+    if stored >= config.MAX_PREFS_PER_TENANT:
+        raise PreferenceLimitError(f"preference limit of {config.MAX_PREFS_PER_TENANT} reached")
     pref_id = uuid.uuid4().hex[:12]
     config.table(config.PREFS_TABLE).put_item(Item={
         "tenant_id": tenant_id, "pref_id": pref_id, "text": text,

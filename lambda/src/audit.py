@@ -20,13 +20,16 @@ def log(tenant_id, event, outcome="ok", detail=None):
         pk = require_tenant_id(tenant_id)
     except Exception:
         pk = UNATTRIBUTED
-    now = datetime.now(timezone.utc).isoformat()
+    moment = datetime.now(timezone.utc)
+    now = moment.isoformat()
     record = {
         "tenant_id": pk,
         "sk": f"{now}#{uuid.uuid4().hex[:8]}",
         "event": event,
         "outcome": outcome,
         "detail": json.dumps(detail or {}, default=str)[:2000],
+        # DynamoDB TTL attribute (epoch seconds): keeps audit growth bounded per tenant.
+        "expires_at": int(moment.timestamp()) + config.AUDIT_TTL_DAYS * 86400,
     }
     print("AUDIT " + json.dumps(record))
     try:
