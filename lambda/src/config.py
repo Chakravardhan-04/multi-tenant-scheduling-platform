@@ -10,6 +10,7 @@ CALENDAR_TABLE = os.environ.get("CALENDAR_TABLE", "mt-calendar")
 PREFS_TABLE = os.environ.get("PREFS_TABLE", "mt-preferences")
 AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "mt-audit")
 SES_SENDER = os.environ.get("SES_SENDER", "")
+WORKFLOW_ARN = os.environ.get("WORKFLOW_ARN", "")  # empty: send the confirmation inline (tests, local)
 MAX_ITERATIONS = int(os.environ.get("MAX_ITERATIONS", "6"))
 
 _resources = {}

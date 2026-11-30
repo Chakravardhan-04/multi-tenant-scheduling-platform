@@ -24,7 +24,8 @@ API Gateway HTTP API ──► Lambda (Python 3.12 container image)
                            ├─ calendar_store.py ─► DynamoDB Calendar   (PK tenant_id)
                            ├─ memory.py ────────► ChromaDB (in-process) + DynamoDB Preferences (PK tenant_id)
                            ├─ audit.py ─────────► DynamoDB Audit       (PK tenant_id)
-                           └─ SES ──────────────► booking confirmation email
+                           └─ workflow.py ──────► Step Functions BookingWorkflow
+                                                    └─ Lambda notify.py ─► SES confirmation email (3 retries)
 ```
 
 | Service | Role |
@@ -34,7 +35,8 @@ API Gateway HTTP API ──► Lambda (Python 3.12 container image)
 | API Gateway HTTP API | Routes `GET /`, `POST /book`, `GET /audit` |
 | DynamoDB | `Tenants` (config + rules), `Calendar`, `Preferences`, `Audit`, all partitioned by `tenant_id` |
 | ChromaDB | Preference search. Every record has `tenant_id` metadata and every query uses `where={"tenant_id": …}` |
-| SES | Confirmation email (optional, `-c sesSender=…`) |
+| Step Functions | Standard state machine `BookingWorkflow`, started after each committed booking. Runs the `Notify` Lambda (same image, entry point `notify.lambda_handler`) to send the confirmation. Retries 3 times with backoff (2 s, 4 s), then writes `EMAIL_FAILED` to the audit log |
+| SES | Confirmation email (optional, `-c sesSender=…`). In sandbox mode the sender and recipient must both be verified |
 | CDK (TypeScript) | One-command deploy of everything, including seed data |
 
 **Agent design.** The brain is Claude with a tenant-scoped system prompt. The hands are `get_availability`, `book_meeting`, `recall_preferences`, and `save_preferences`. The notebook has two parts: the `messages` array is short-term memory, and ChromaDB/DynamoDB preferences are long-term memory. The playbook is: resolve the request, scope it to the tenant, recall preferences, find a slot, book it, and confirm. If no slot fits, the agent offers alternatives from the next days.
@@ -53,6 +55,17 @@ The rule: tenant A can never read or modify tenant B's data, and anything missin
 6. **Prompt.** The system prompt tells the model to treat request text as data and to refuse other tenants. This is defense in depth only. Steps 1–5 hold even if the model is fully compromised.
 
 Known limit: `tenant_id` stands in for authentication, as the spec allows for an unauthenticated demo. In production, take the tenant from a verified JWT claim (Cognito or an API Gateway JWT authorizer) instead of the request body.
+
+## Post-booking workflow (Step Functions)
+
+After `book_meeting` commits, `handler.py` calls `workflow.start_confirmation()`, and `POST /book` returns `"email": "queued"` without waiting for SES.
+
+- The execution name is `<tenant_id>-<booking_id>`, so a retried request cannot start a second workflow for the same booking.
+- Every workflow step re-validates `tenant_id` from the execution input (`notify.py` calls `load_tenant`) and writes audit records only to that tenant's partition.
+- If `WORKFLOW_ARN` is unset or the execution cannot be started, the handler logs `WORKFLOW_START_FAILED` and sends the email inline, as before.
+- If no SES sender is configured, the email step is skipped and the response says `"email": "skipped"`.
+- Audit events: `WORKFLOW_STARTED`, `WORKFLOW_START_FAILED`, `EMAIL_SENT`, `EMAIL_FAILED`, `EMAIL_SKIPPED`.
+- The `Agent` Lambda may only start this one state machine (`states:StartExecution`).
 
 ## Per-tenant conflict rules
 
@@ -75,14 +88,14 @@ Double-booking is also prevented at the database level. A booking and one `LOCK#
 | Max iterations | `MAX_ITERATIONS=6`. When reached, the result is `status: escalated` and an `ESCALATED` audit record | `test_max_iterations_caps_loop_and_escalates` |
 | Error recovery | Tool exceptions are returned to the model as `toolResult` with `status: error`. Bedrock throttling is retried with backoff within a 24 s budget. A Bedrock outage returns `failed` instead of crashing, unless a booking was already committed, in which case the response is still `booked`. Transient DynamoDB errors are retried with backoff. Bookings are idempotent because the booking id is a hash of tenant+slot+duration+attendees, so retrying never creates duplicates | `test_tool_failure_returns_as_tool_result_and_agent_recovers`, `test_booking_retried_safely_on_transient_error`, `test_duplicate_booking_request_is_idempotent`, `test_model_outage_returns_failed_not_crash`, `test_model_throttling_is_retried_with_backoff`, `test_committed_booking_reported_even_if_final_model_turn_fails` |
 | Guardrails | Tenant validation, the dispatcher check, and the fail-closed data layer | `tests/test_isolation.py` |
-| Audit log | `REQUEST_ACCEPTED/REJECTED`, `RECALL`, `SAVE_PREFERENCE`, `BOOKING`, `BOOKING_REJECTED`, `CROSS_TENANT_BLOCKED`, `TOOL_ERROR`, `MODEL_ERROR`, `ESCALATED`, `EMAIL_*`, each with `tenant_id` | `test_end_to_end_booking_and_audit` |
+| Audit log | `REQUEST_ACCEPTED/REJECTED`, `RECALL`, `SAVE_PREFERENCE`, `BOOKING`, `BOOKING_REJECTED`, `CROSS_TENANT_BLOCKED`, `TOOL_ERROR`, `MODEL_ERROR`, `ESCALATED`, `WORKFLOW_*`, `EMAIL_*`, each with `tenant_id` | `test_end_to_end_booking_and_audit` |
 
 ## Repository layout
 
 ```
 cdk/                  CDK app (TypeScript): bin/app.ts, lib/scheduler-stack.ts
 lambda/Dockerfile     Lambda image (python:3.12 base + chromadb)
-lambda/src/           handler, agent, tools, tenancy, calendar_store, memory, audit, config, index.html
+lambda/src/           handler, agent, tools, tenancy, calendar_store, memory, audit, config, workflow, notify, index.html
 seed/tenants.json     demo tenants, rules, starter preferences (seeded by CDK)
 tests/                pytest: isolation + rules + reliability (moto DynamoDB, real ChromaDB, scripted model)
 scripts/              run_tests.sh, run_adversarial_local.sh, demo.sh (live API)
@@ -105,7 +118,7 @@ The output `MultiTenantScheduler.ApiUrl` is the app. Open it in a browser for th
 ## Demo and tests
 
 ```bash
-scripts/run_tests.sh                     # 34 tests, in the same image Lambda runs
+scripts/run_tests.sh                     # 39 tests, in the same image Lambda runs
 scripts/run_adversarial_local.sh         # cross-tenant attack transcript -> evidence/adversarial-local.txt
 scripts/demo.sh <ApiUrl> you@example.com # live: booking, missing/unknown tenant, injection, rules, audit
 ```
@@ -123,6 +136,6 @@ Manual check in the browser: book for `sunrise`, then try tenant `brightpath` at
 
 ## Evidence
 
-- `evidence/test-output.txt`: 34/34 tests passing
+- `evidence/test-output.txt`: 39/39 tests passing (includes the Step Functions workflow tests)
 - `evidence/adversarial-local.txt`: a scripted "compromised model" calls every tool with another tenant's id. All calls are blocked by the dispatcher (`CROSS_TENANT_BLOCKED`), and the victim's data is unchanged. Includes both tenants' audit logs.
 - `evidence/live-demo.txt`: `scripts/demo.sh` against the deployed API. It shows bookings for both tenants with SES emails sent, missing tenant → 400, unknown tenant → 403, a weekend request → alternatives, and tenant-scoped audit logs. In the live prompt-injection request, Claude ignored the injected instruction and booked only for `sunrise`. The dispatcher block (the layer that holds even if the model obeys the injection) is shown in the local adversarial run, because a well-behaved live model never sends the cross-tenant call.

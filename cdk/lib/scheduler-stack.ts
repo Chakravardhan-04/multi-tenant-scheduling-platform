@@ -6,6 +6,8 @@ import * as ecrAssets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as ses from "aws-cdk-lib/aws-ses";
+import * as sfn from "aws-cdk-lib/aws-stepfunctions";
+import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
 import * as cr from "aws-cdk-lib/custom-resources";
 import * as apigw from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
@@ -91,6 +93,63 @@ export class SchedulerStack extends cdk.Stack {
     }));
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ["ses:SendEmail"], resources: ["*"] }));
 
+    // Post-booking workflow: confirmation email with retries, run by Step Functions.
+    // Same image as the agent, different entry point (notify.lambda_handler).
+    const notifyFn = new lambda.DockerImageFunction(this, "Notify", {
+      code: lambda.DockerImageCode.fromImageAsset(path.join(__dirname, "../../lambda"), {
+        platform: ecrAssets.Platform.LINUX_AMD64,
+        cmd: ["notify.lambda_handler"],
+      }),
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      timeout: cdk.Duration.seconds(30),
+      environment: {
+        TENANTS_TABLE: tenants.tableName,
+        AUDIT_TABLE: audit.tableName,
+        SES_SENDER: sesSender,
+      },
+    });
+    tenants.grantReadData(notifyFn);
+    audit.grantReadWriteData(notifyFn);
+    notifyFn.addToRolePolicy(new iam.PolicyStatement({ actions: ["ses:SendEmail"], resources: ["*"] }));
+
+    const recordFailure = new tasks.LambdaInvoke(this, "RecordEmailFailure", {
+      lambdaFunction: notifyFn,
+      payload: sfn.TaskInput.fromObject({
+        action: "record_failure",
+        tenant_id: sfn.JsonPath.stringAt("$.tenant_id"),
+        booking: sfn.JsonPath.objectAt("$.booking"),
+        error: sfn.JsonPath.objectAt("$.error"),
+      }),
+      resultPath: sfn.JsonPath.DISCARD,
+    }).next(new sfn.Fail(this, "ConfirmationFailed", { error: "ConfirmationFailed" }));
+
+    const sendConfirmation = new tasks.LambdaInvoke(this, "SendConfirmation", {
+      lambdaFunction: notifyFn,
+      payload: sfn.TaskInput.fromObject({
+        action: "send",
+        tenant_id: sfn.JsonPath.stringAt("$.tenant_id"),
+        email: sfn.JsonPath.stringAt("$.email"),
+        booking: sfn.JsonPath.objectAt("$.booking"),
+      }),
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    sendConfirmation.addRetry({
+      errors: ["States.ALL"],
+      interval: cdk.Duration.seconds(2),
+      backoffRate: 2,
+      maxAttempts: 3,
+    });
+    sendConfirmation.addCatch(recordFailure, { resultPath: "$.error" });
+
+    const stateMachine = new sfn.StateMachine(this, "BookingWorkflow", {
+      definitionBody: sfn.DefinitionBody.fromChainable(sendConfirmation),
+      stateMachineType: sfn.StateMachineType.STANDARD,
+      timeout: cdk.Duration.minutes(5),
+    });
+    stateMachine.grantStartExecution(fn);
+    fn.addEnvironment("WORKFLOW_ARN", stateMachine.stateMachineArn);
+
     // Only create the SES identity when asked; reusing an already-verified identity must not let
     // `cdk destroy` delete it from a shared account.
     if (sesSender && this.node.tryGetContext("createSesIdentity") === "true") {
@@ -104,6 +163,7 @@ export class SchedulerStack extends cdk.Stack {
     api.addRoutes({ path: "/audit", methods: [apigw.HttpMethod.GET], integration });
 
     new cdk.CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
+    new cdk.CfnOutput(this, "WorkflowArn", { value: stateMachine.stateMachineArn });
     new cdk.CfnOutput(this, "AuditTableName", { value: audit.tableName });
   }
 }

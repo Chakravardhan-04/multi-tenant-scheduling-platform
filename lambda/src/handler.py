@@ -8,11 +8,11 @@ import os
 import re
 from datetime import datetime
 
-import boto3
-
 import agent
 import audit
 import config
+import notify
+import workflow
 from tenancy import TenantError, load_tenant
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,15 +29,13 @@ def _send_email(tenant_id, tenant_cfg, to_addr, booking):
     if not config.SES_SENDER or not to_addr:
         audit.log(tenant_id, "EMAIL_SKIPPED", "skipped", {"reason": "no sender or recipient configured"})
         return "skipped"
+    if config.WORKFLOW_ARN:
+        status = workflow.start_confirmation(tenant_id, to_addr, booking)
+        if status == "queued":
+            return status
+        # workflow could not be started: fall through and send inline
     try:
-        boto3.client("ses", region_name=config.REGION).send_email(
-            Source=config.SES_SENDER, Destination={"ToAddresses": [to_addr]},
-            Message={"Subject": {"Data": f"Booking confirmed: {tenant_cfg.get('name', tenant_id)}"},
-                     "Body": {"Text": {"Data": (
-                         f"Your meeting is booked.\nOrganization: {tenant_cfg.get('name', tenant_id)}\n"
-                         f"Start: {booking['start']}\nDuration: {booking['duration_minutes']} minutes\n"
-                         f"Attendees: {', '.join(booking['attendees'])}\nReference: {booking['booking_id']}\n")}}})
-        audit.log(tenant_id, "EMAIL_SENT", "ok", {"to": to_addr, "booking_id": booking["booking_id"]})
+        notify.send_confirmation(tenant_id, tenant_cfg, to_addr, booking)
         return "sent"
     except Exception as exc:
         audit.log(tenant_id, "EMAIL_FAILED", "error", {"error": f"{type(exc).__name__}: {exc}"[:300]})
