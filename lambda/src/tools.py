@@ -37,23 +37,17 @@ TOOL_CONFIG = {"tools": [
 def dispatch(ctx_tenant_id, tenant_cfg, name, args, requested_by=None):
     """Run one tool call. Always returns a dict with ok=True/False; never raises, so the
     agent loop can hand the result back to the model as a toolResult."""
-    # Guardrail: fail closed if the request's own tenant is missing or malformed.
     ctx_tenant_id = require_tenant_id(ctx_tenant_id)
     args = args if isinstance(args, dict) else {}
     try:
-        # Guardrail: only the four known tools can run.
         if name not in {"get_availability", "book_meeting", "recall_preferences", "save_preferences"}:
             return {"ok": False, "error": f"unknown tool {name}"}
         claimed = args.get("tenant_id")
-        # Guardrail: the tenant named by the model is never trusted. It must equal the
-        # request's tenant, otherwise the call is blocked and audited (CROSS_TENANT_BLOCKED).
         if claimed != ctx_tenant_id:
             audit.log(ctx_tenant_id, "CROSS_TENANT_BLOCKED", "blocked",
                       {"tool": name, "claimed_tenant": str(claimed)[:64]})
             raise CrossTenantError("tenant_id does not match the authenticated request tenant")
 
-        # Guardrail: from here on the data layer receives ctx_tenant_id (the request's
-        # tenant), never the value sent by the model.
         if name == "get_availability":
             res = calendar_store.get_availability(ctx_tenant_id, tenant_cfg, args.get("date"),
                                                   args.get("duration_minutes", 30))
