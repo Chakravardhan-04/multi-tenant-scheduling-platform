@@ -13,6 +13,10 @@ Both tenants allow weekdays only.
 
 ## Architecture
 
+![Architecture diagram](docs/architecture.png)
+
+Detailed component view:
+
 ```
 Browser (index.html form)
    │  POST /book {tenant_id, attendees, duration_minutes, date, email}
