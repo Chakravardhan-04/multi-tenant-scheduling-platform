@@ -53,7 +53,7 @@ def _book(body):
         return _resp(exc.status, {"error": str(exc)})
     tenant_id = tenant_cfg["tenant_id"]
 
-    # 2. Validate the rest of the form.
+    # 2. Guardrail: validate the rest of the form (emails, date, duration) before the agent runs.
     attendees = body.get("attendees")
     if isinstance(attendees, str):
         attendees = [a.strip() for a in attendees.split(",") if a.strip()]

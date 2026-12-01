@@ -87,6 +87,7 @@ def save_preference(tenant_id, text):
     _hydrate(tenant_id)
     stored = config.table(config.PREFS_TABLE).query(
         KeyConditionExpression=Key("tenant_id").eq(tenant_id), Select="COUNT")["Count"]
+    # Guardrail: per-tenant limit on stored preferences (bounds memory growth).
     if stored >= config.MAX_PREFS_PER_TENANT:
         raise PreferenceLimitError(f"preference limit of {config.MAX_PREFS_PER_TENANT} reached")
     pref_id = uuid.uuid4().hex[:12]
@@ -102,6 +103,7 @@ def recall_preferences(tenant_id, query, k=5):
     tenant_id = require_tenant_id(tenant_id)  # fail closed: no id, no query
     _hydrate(tenant_id)
     col = _collection()
+    # Guardrail: every ChromaDB read is filtered to this tenant.
     where = {"tenant_id": tenant_id}
     count = len(col.get(where=where, include=[])["ids"])
     if count == 0:
@@ -110,6 +112,7 @@ def recall_preferences(tenant_id, query, k=5):
                     include=["documents", "metadatas"])
     out = []
     for doc, meta in zip(res["documents"][0], res["metadatas"][0]):
+        # Guardrail: second check. A record from another tenant must never be returned.
         if meta.get("tenant_id") != tenant_id:  # defence in depth; must never trigger
             raise RuntimeError("isolation violation: foreign record returned by memory store")
         out.append(doc)

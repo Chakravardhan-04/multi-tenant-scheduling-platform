@@ -63,12 +63,15 @@ def _rules(tenant_cfg):
 
 
 def _day_bookings(tenant_id, date):
+    # Guardrail: tenant_id is the partition key, so this reads only this tenant's bookings.
     resp = config.table(config.CALENDAR_TABLE).query(
         KeyConditionExpression=Key("tenant_id").eq(tenant_id) & Key("sk").begins_with(f"BOOKING#{date}")
     )
     return resp["Items"]
 
 
+# Guardrail: per-tenant conflict rules (hours, buffer, daily limit, durations,
+# weekdays, blackout dates, overlaps) are enforced here for both availability and booking.
 def check_rules(tenant_cfg, day_bookings, start, duration):
     """Return None if the slot is allowed, else a human-readable reason."""
     rules = _rules(tenant_cfg)

@@ -19,6 +19,8 @@ def log(tenant_id, event, outcome="ok", detail=None):
     try:
         pk = require_tenant_id(tenant_id)
     except Exception:
+        # Guardrail: events without a valid tenant go to the _UNATTRIBUTED partition,
+        # never to a partition named by an unvalidated id.
         pk = UNATTRIBUTED
     moment = datetime.now(timezone.utc)
     now = moment.isoformat()

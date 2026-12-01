@@ -65,6 +65,8 @@ def run_agent(tenant_id, tenant_cfg, request, requested_by=None, converse=None, 
     messages = [{"role": "user", "content": [{"text": "Scheduling request (JSON):\n" + json.dumps(request)}]}]
     booking, slots, trace, final_text = None, [], [], ""
 
+    # Guardrail: hard cap on agent rounds. After MAX_ITERATIONS the request is
+    # escalated instead of looping forever.
     for iteration in range(1, config.MAX_ITERATIONS + 1):
         try:
             resp = _converse_with_backoff(
