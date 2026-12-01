@@ -1,7 +1,6 @@
-# Run locally in a venv (Python 3.14, moto + real ChromaDB); scripts/run_tests.sh runs the same suite in the Lambda image
 ============================= test session starts ==============================
-platform linux -- Python 3.14.4, pytest-9.2.0, pluggy-1.7.0 -- /tmp/v2/bin/python
-rootdir: /home/chakravardhan-reddy/Desktop/AI-Assignments/Multi-Tenant_Scheduling_Platform
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /var/lang/bin/python
+rootdir: /repo
 plugins: anyio-4.16.0
 collecting ... collected 45 items
 
@@ -51,10 +50,4 @@ tests/test_workflow.py::test_falls_back_to_inline_email_when_workflow_cannot_sta
 tests/test_workflow.py::test_notify_rejects_unknown_and_missing_tenant PASSED [ 97%]
 tests/test_workflow.py::test_notify_failure_is_audited_under_the_tenant_only PASSED [100%]
 
-=============================== warnings summary ===============================
-../../../../../tmp/v2/lib/python3.14/site-packages/chromadb/telemetry/opentelemetry/__init__.py:128
-  /tmp/v2/lib/python3.14/site-packages/chromadb/telemetry/opentelemetry/__init__.py:128: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
-    if asyncio.iscoroutinefunction(f):
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 45 passed, 1 warning in 7.20s =========================
+============================= 45 passed in 10.30s ==============================
